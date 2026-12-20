@@ -455,3 +455,22 @@ revisão humana de UX/segurança/operacional; acesso autenticado em
 `crm-dev.imaginecomunica.com.br` para confirmar o commit efetivamente
 publicado, backup/restauração e rollback na VPS; foco/teclado e teste
 com tecnologia assistiva em 320, 390, 768 e 1440 px.
+
+## Revisão do cliente e da administração em 20/12/2026
+
+A alteração parte de `f1f9c54fe36a8ad89af30312445cd5e7722c8e97` (#616) e preserva o ambiente de homologação privada, a política de segurança de conteúdo, as rotas e o esquema de dados. O formulário de cadastro de leads envia `value_brl` em reais com até duas casas e sem separador de milhar. O servidor converte para centavos com operações inteiras. A API de formulário anterior com `value_cents` continua disponível. Se os dois campos forem enviados juntos, a solicitação é recusada. O CSV permanece em centavos.
+
+### Conferência com dados fictícios
+
+1. Entre como responsável, selecione **Automações**, ative a regra de qualificação e salve. Troque o idioma em **Preferências** e volte para conferir se a regra permanece ativa. A regra vale para movimentações futuras.
+2. Em **Leads**, mantenha o identificador sugerido e digite `2500,00`. Confira o valor em reais, pesquise o título e abra o cartão no **Kanban**. Avance para **Qualificado** e confira a tarefa para o dia seguinte em UTC. O atalho de tarefa no cartão deve selecionar o lead de origem.
+3. Em **Relatórios**, alterne entre funis e períodos. Os indicadores refletem a etapa atual dos leads criados no período selecionado. A atividade recente se refere à empresa inteira e o CSV inclui todos os leads. O gráfico não mede visitas. Uma venda ganha não comprova pagamento.
+4. Revise os limites em **Equipe** e **Plano e pedidos**. O fim do teste bloqueia a edição comercial. O responsável ainda pode simular um pedido. A simulação não concede acesso pago nem muda o vencimento.
+5. Com a conta administrativa, confira os filtros de acesso, o vencimento por empresa, os pedidos simulados e as decisões do administrador conectado. Abra a confirmação de suspensão de um usuário fictício e cancele. Verifique que a sessão dele continua ativa. O teste HTTP também verifica suspensão efetiva, revogação e reativação com nova autenticação.
+6. Em 320, 390, 768 e 1440 pixels, confirme os menus, o foco do teclado e a navegação das cinco etapas do Kanban. Em telas menores, expanda o menu e os filtros. A rolagem horizontal deve ficar restrita às regiões de dados.
+
+### Limites de consulta
+
+A administração trabalha com os registros que a camada de acesso já devolve. São até 200 contas recentes, 50 pedidos por empresa listada e 100 decisões do administrador atual. A paginação mostra 20 registros por vez nesse conjunto. O acesso administrativo não consulta leads ou tarefas dos clientes. As alterações continuam protegidas por perfil e pela sessão autenticada. O cancelamento de uma confirmação não envia o formulário.
+
+A prévia local e os testes não autorizam promoção. Aplicam-se as verificações F251, F252 e F253, a validação do commit candidato e as revisões independentes previstas no procedimento privado.

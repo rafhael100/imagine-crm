@@ -80,6 +80,7 @@ final class Controller
                 return $account->role;
             });
         } catch(AuthenticationException) { return redirect('/mfa',303)->withErrors(['code'=>'Fator inválido, já usado ou sessão expirada.']); }
+        if ($role==='client') $r->session()->put('crm.private.first_view',true);
         return redirect($role==='admin'?'/admin':'/painel',303);
     }
     public function logout(Request $r)
@@ -94,37 +95,68 @@ final class Controller
         $codes=$this->enrollment()->recover($r->string('login')->toString(),$r->string('code')->toString(),$r->string('password')->toString());
         return $this->page($r,'recovered',['recovery_codes'=>$codes]);
     }
-    public function dashboard(Request $r) { return $this->page($r,'workspace',app(Workspace::class)->overview()); }
+    public function dashboard(Request $r)
+    {
+        $model=app(Workspace::class)->overview();
+        if ($r->session()->pull('crm.private.first_view',false)) {
+            $r->session()->put('crm.private.lang',$model['preferences']->language??'pt');
+        }
+        return $this->page($r,'workspace',$model);
+    }
     public function leads(Request $r)
     {
+        // The web form accepts reais. CSV imports and existing callers use cents.
+        if ($r->has('value_brl')) {
+            abort_if($r->has('value_cents'),422);
+            $amount=$r->validate(['value_brl'=>['required','string','max:10','regex:/\A[0-9]{1,7}(?:[,.][0-9]{1,2})?\z/D']])['value_brl'];
+            [$whole,$fraction]=array_pad(preg_split('/[,.]/',$amount),2,'');
+            $cents=100*(int)$whole+(int)str_pad($fraction,2,'0');
+            if ($cents>100000000) {
+                return redirect('/painel?section=leads',303)
+                    ->withErrors(['value_brl'=>'Informe no máximo R$ 1.000.000,00.']);
+            }
+            $r->merge(['value_cents'=>$cents]);
+        }
         $r->validate(['title'=>'required|string|max:64','value_cents'=>'required|integer|min:0|max:100000000','funnel'=>'nullable|uuid']);
         app(Workspace::class)->createLeads([$r->only(['title','value_cents','funnel'])]);
-        return redirect('/painel?section=leads',303)->with('notice','Lead fictício persistido.');
+        return redirect('/painel?section=leads',303)->with('notice','Lead criado.');
     }
     public function lead(Request $r,string $id)
     {
         $r->validate(['version'=>'required|integer|min:1','stage'=>'nullable|string|max:16','title'=>'nullable|string|max:64']);
+        $filter=$r->validate(['funnel'=>'sometimes|nullable|uuid']);
         app(Workspace::class)->updateLead($id,$r->integer('version'),array_filter($r->only(['stage','title']),fn($v)=>$v!==null&&$v!==''));
-        return redirect('/painel?section=kanban',303)->with('notice','Alteração persistida.');
+        $section=$r->has('stage')?'kanban':'leads';
+        $params=['section'=>$section]+$filter;
+        return redirect('/painel?'.http_build_query($params),303)->with('notice','Lead atualizado.');
     }
     public function tasks(Request $r)
     {
         $r->validate(['lead'=>'required|uuid','title'=>'required|string|max:64','due'=>'required|date_format:Y-m-d']);
         app(Workspace::class)->createTask($r->string('lead')->toString(),$r->string('title')->toString(),$r->string('due')->toString());
-        return redirect('/painel?section=tasks',303);
+        return redirect('/painel?section=tasks',303)->with('notice','Tarefa criada.');
     }
     public function task(Request $r,string $id)
     {
         $r->validate(['version'=>'required|integer|min:1']);
         app(Workspace::class)->resolveTask($id,$r->integer('version'));
-        return redirect('/painel?section=tasks',303);
+        return redirect('/painel?section=tasks',303)->with('notice','Tarefa concluída.');
     }
     public function preferences(Request $r)
     {
+        $r->validate(['part'=>'sometimes|in:automation,settings']);
+        $part=$r->input('part');
+        if ($part) {
+            // Read the other section from this account instead of trusting hidden fields.
+            $current=app(Workspace::class)->overview();
+            $r->merge($part==='settings' ? ['rules'=>$current['rules']]
+                : ['language'=>$current['preferences']->language??'pt']);
+        }
         $r->validate(['language'=>'required|in:pt,en,es','rules'=>'nullable|array|max:2','rules.*'=>'string|in:followup_qualified,followup_proposal']);
         app(Workspace::class)->preferences($r->string('language')->toString(),$r->input('rules',[]));
-        $r->session()->put('crm.private.lang',$r->input('language'));
-        return redirect('/painel?section=settings',303);
+        if ($part!=='automation') $r->session()->put('crm.private.lang',$r->input('language'));
+        return redirect('/painel?section='.($part??'settings'),303)
+            ->with('notice',$part==='automation'?'Automações salvas. As regras valem para os próximos movimentos.':'Preferências salvas.');
     }
     public function order(Request $r)
     {
@@ -169,7 +201,8 @@ final class Controller
     {
         $r->validate(['status'=>'required|in:active,suspended']);
         app(Administration::class)->status($id,$r->string('status')->toString());
-        return redirect('/admin',303);
+        return redirect('/admin',303)->with('notice',$r->input('status')==='suspended'
+            ?'Conta suspensa e sessões revogadas.':'Conta reativada. O usuário precisa entrar novamente.');
     }
     public function funnel(Request $r)
     {

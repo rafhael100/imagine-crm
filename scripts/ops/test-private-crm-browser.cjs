@@ -102,7 +102,7 @@ async function width(page) {
     phase = 'lead-creation';
     const title='LEAD_TESTE_CHROMIUM_'+crypto.randomBytes(4).toString('hex').toUpperCase();
     await page.locator('form[action="/leads"] [name=title]').fill(title);
-    await page.locator('form[action="/leads"] [name=value_cents]').fill('250000');
+    await page.locator('form[action="/leads"] [name=value_brl]').fill('2500,00');
     await Promise.all([page.waitForURL('**/painel?section=leads'), page.locator('form[action="/leads"] button').click()]);
     check(await page.getByText(title, { exact: true }).isVisible(), 'Browser lead creation missing');
     for (const section of ['overview', 'leads', 'funnels', 'kanban', 'tasks', 'reports', 'team', 'automation', 'settings', 'billing']) {
@@ -162,6 +162,74 @@ async function width(page) {
         'Mobile admin scroll hint untranslated: ' + lang);
       await accessibleLabels(adminPage, 'admin-' + lang);
     }
+    // Exercise every signed-in screen at phone and tablet sizes, including hidden filters.
+    for (const [target, route, sections] of [
+      [page, '/painel?section=', ['overview','leads','funnels','kanban','tasks','reports','team','automation','settings','billing']],
+      [adminPage, '/admin?area=', ['accounts','trials','orders','audit']]
+    ]) {
+      for (const section of sections) {
+        phase = 'guided-' + section;
+        const res = await target.goto(base + route + section + '&lang=pt');
+        check(res.status() === 200 && await target.locator('main h1').count() === 1, 'Signed-in view missing');
+        await accessibleLabels(target, phase);
+        for (const w of [320,390,768,1440]) {
+          await target.setViewportSize({width:w,height:884});
+          await width(target);
+          if (w === 320) {
+            await target.locator('.menuToggle span').click();
+            check(await target.locator('#crm-menu [aria-current]').isVisible(), 'Current screen not indicated');
+            await width(target);
+            await target.locator('.menuToggle span').click();
+            const filters = target.locator('.filterToggle span');
+            if (await filters.count()) {
+              await filters.click();
+              check(await target.locator('form[method="get"]').isVisible(),'Filters inaccessible');
+              await width(target);
+            }
+          }
+        }
+      }
+    }
+    phase = 'guided-rules';
+    await page.goto(base+'/painel?section=automation');
+    await page.locator('[value="followup_qualified"]').check();
+    await page.locator('form[action="/preferencias"] button').click();
+    check(new URL(page.url()).searchParams.get('section')==='automation', 'Rules saved to wrong section');
+    await page.goto(base+'/painel?section=settings');
+    await page.locator('select[name="language"]').selectOption('es');
+    await page.locator('form[action="/preferencias"] button').click();
+    await page.goto(base+'/painel?section=automation');
+    check(await page.locator('html').getAttribute('lang')==='es' &&
+      await page.locator('[value="followup_qualified"]').isChecked(),'Language update changed rules');
+    await page.goto(base+'/painel?section=leads&lang=pt&stage=won');
+    check(await page.locator('[data-lead-id]').count()===0, 'Lead stage filter ignored');
+    await page.goto(base+'/painel?section=leads&q='+title);
+    check(await page.locator('[data-lead-id]').count()===1 && (await page.locator('table').innerText()).includes('2.500,00'),
+      'Lead query or decimal BRL conversion failed');
+    await page.locator('[data-lead-id] a[href*="tasks"]').click();
+    check(await page.locator('select[name=lead] option:checked').innerText()===title, 'Task lost lead');
+    phase='guided-qualification';
+    await page.goto(base+'/painel?section=kanban');
+    const card=page.locator('.opportunity').filter({hasText:title});
+    await card.locator('form').first().locator('button').click();
+    check(await page.locator('.lane').nth(1).getByText(title,{exact:true}).isVisible(), 'Qualification not saved');
+    await page.goto(base+'/painel?section=tasks&status=todo');
+    check(await page.locator('tr[data-task-id]').filter({hasText:title}).filter({has:page.locator('[title="TASK_TESTE_AUTO_QUALIFIED"]')}).count()===1, 'Follow-up absent');
+    await page.goto(base+'/painel?section=reports&period=7');
+    check(await page.locator('[data-report-leads="1"]').count()===1, 'Recent report mismatch');
+    phase='guided-admin';
+    await adminPage.goto(base+'/admin?status=suspended');
+    check(await adminPage.locator('tr[data-account-id]').filter({hasText:fixtures.clientA.label}).count()===0, 'Active account in suspended results');
+    await adminPage.goto(base+'/admin?area=accounts&q='+encodeURIComponent(fixtures.clientA.label));
+    const record=adminPage.locator('tr[data-account-id]');
+    check(await record.count()===1, 'Account search mismatch');
+    await record.locator('button[popovertarget]').first().click();
+    check(await record.locator('[popover]').isVisible(), 'Missing confirmation');
+    await record.locator('button[popovertargetaction=hide]').click();
+    check(!await record.locator('[popover]').isVisible(), 'Cancel did not close confirmation');
+    await adminPage.reload();
+    check(await adminPage.locator('input[name=status]').inputValue()==='suspended','Cancel mutated account');
+    check(await page.goto(base+'/painel').then(r=>new URL(r.url()).pathname==='/painel'), 'Cancel revoked active session');
     check(failures.length === 0, 'Browser JavaScript failure');
     console.log('PRIVATE CHROMIUM PASS: ' + checks + ' assertions; desktop/mobile client and administrator.');
   } finally { await browser.close(); }
