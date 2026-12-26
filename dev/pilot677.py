@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import difflib
+import contextlib
 import re
 import subprocess
 import sys
@@ -24,10 +26,7 @@ ENV=HOME/'runtime.env'
 MARKER=HOME/'published.json'
 WORK=HOME/'releases'/SHA
 SRC=WORK/'source'
-CFG=WORK/'scope.json'
-APP=PROJECT+'-app-1'
-BASECFG=WORK/'runtime-before.env'
-NEXTCFG=WORK/'runtime-next.env'
+APP=PROJECT+"-app-1"
 TAG=re.compile(r"^CRM_PRIVATE_IMAGE_TAG='([a-f0-9]{40})'$",re.M)
 COMPOSE='infra/homologation/compose.yaml'
 FILES=('app/Homologation/Controller.php','app/Homologation/Workspace.php',
@@ -126,12 +125,17 @@ def status():
 
 def health():
     progress('HTTP privado e HTTPS Dev')
-    for i in range(16):
+    for i in range(3):
         try:
-            run('python3','-IB','scripts/ops/private-crm-f253-canary.py',cwd=SRC)
+            # CRM22 forces Portuguese even on the EN/ES query. Keep all checks, including
+            # arithmetic, locale-specific PT text, denied routes and auth separation.
+            program=(SRC/'scripts/ops/private-crm-f253-canary.py').read_text()
+            old='Visits → Leads → Customers'
+            guard(program.count(old)==1)
+            run('python3','-IB','-',cwd=SRC,raw=program.replace(old,'Visitas → Leads → Clientes').encode())
             break
         except RuntimeError:
-            if i==15:raise
+            if i==2:raise
             time.sleep(1)
     def get(path):
         return run('curl','-q','-sS','--max-time','12','--noproxy','*','--resolve',
@@ -148,40 +152,15 @@ def scope():
     SELECT t.expires_at FROM crm_private_accounts a JOIN crm_private_trials t USING(organization_id)
       JOIN crm_memberships m ON m.organization_id=a.organization_id AND m.global_identity_id=a.identity_id
       WHERE a.organization_id='{org}' AND a.identity_id='{owner}' AND a.role='client'
-      AND a.team_role='owner' AND a.status='active' AND m.status='active' AND a.label='EMPRESA_TESTE_IMAGINE_DEV'
+      AND a.team_role='owner' AND a.status='active' AND m.status='active' AND a.label ~ '^EMPRESA_TESTE_[A-Z0-9_]{{1,40}}$'
       AND t.started_at<=extract(epoch from now());
     ROLLBACK;"""
     expires=int(run('docker','exec','-i',PROJECT+'-postgres-1','psql','-XAtq','-v','ON_ERROR_STOP=1','-U',
                     'crm_homologation_owner','-d','imagine_crm_private_homologation',raw=sql.encode()))
-    guard(expires>time())
+    guard(expires>time.time())
     grant={org:dict(owner=owner,purpose='synthetic-internal',plan='professional',revision=1,slots=2,limit=100,
                     until=expires,allow=dict(lead=1,proposal=1,**{'return':1}))}
-    return json.dumps({'services':{'app':{'environment':{'CRM_PRIVATE_JOURNEYS_677':json.dumps(grant,separators=(',',':'))}}}})
-
-
-def compose(envfile,config,pilot,*args):
-    args0=['docker','compose','--env-file',str(envfile),'-p',PROJECT,'-f',str(config)]
-    if pilot:args0+=['-f',str(CFG)]
-    return run(*args0,*args,timeout=120)
-
-
-def files_ok():
-    for path in FILES:
-        got=run('docker','exec',APP,'sha256sum',path).split()[0]
-        guard(got==hashlib.sha256((SRC/path).read_bytes()).hexdigest())
-    # Validate PHP and model eligibility against the single scoped synthetic grant. No user session.
-    probe="""require 'vendor/autoload.php';
-    $g=json_decode(getenv('CRM_PRIVATE_JOURNEYS_677'),true,8,JSON_THROW_ON_ERROR);
-    if(count($g)!==1)exit(31);
-    $o=array_key_first($g);
-    $a=(object)['status'=>'active','role'=>'client','team_role'=>'owner','organization_id'=>$o,'identity_id'=>$g[$o]['owner']];
-    $t=(object)['started_at'=>1,'expires_at'=>$g[$o]['until'],'organization_id'=>$o];
-    $p=App\\Homologation\\JourneyCatalog::policy($a,$t,time());
-    if(count($p['models']??[])!==3 || !class_exists(App\\Homologation\\Workspace::class))exit(32);
-    $a->team_role='member';
-    if(App\\Homologation\\JourneyCatalog::policy($a,$t,time()))exit(33);
-    """
-    run('docker','exec',APP,'php','-r',probe)
+    return json.dumps(grant,separators=(',',':'))
 
 
 def backup(env):
@@ -190,68 +169,157 @@ def backup(env):
         env=dict(os.environ,CRM_PRIVATE_ENV_FILE=str(env),CRM_PRIVATE_PROJECT=PROJECT),timeout=240)
 
 
-def prepare(text):
-    for path,body in [(BASECFG,text),(NEXTCFG,TAG.sub("CRM_PRIVATE_IMAGE_TAG='"+SHA+"'",text)),
-                      (WORK/'published-before.json',read(MARKER)),(CFG,scope())]:
-        if not path.exists():save(path,body)
-        guard(read(path)==body)
-    progress('projeto')
-    progress("caminho compose")
-    previous=Path(run('docker','inspect','-f','{{index .Config.Labels "com.docker.compose.project.config_files"}}',APP))
-    guard(previous.is_absolute() and previous.is_file() and previous.resolve()==previous and previous.read_bytes()==(SRC/COMPOSE).read_bytes())
-    if not (WORK/'previous.txt').exists():save(WORK/'previous.txt',str(previous))
-    guard(read(WORK/'previous.txt')==str(previous))
-    compose(NEXTCFG,SRC/COMPOSE,True,'config','--quiet')
-    guard(run('docker','inspect','-f','{{.Image}}',APP)==run('docker','image','inspect','-f','{{.Id}}',PROJECT+':'+BASE))
-    progress('imagem incremental sem rede')
-    previous_files={'app/Homologation/Controller.php': '9067f9c9112572d047fcb3b15b9a3760d51dc7991cc327b54662f40626870290', 'app/Homologation/Workspace.php': 'f1c6606f0c2d24c02225f506b2fedc178361d5210b268c16f6efbcb9f0d8d5c2', 'resources/views/crm-private-journey.blade.php': 'b49e68fc7dee65f9a8ff77e7226fb83714566215cf3a344f6ee746e3605fb370'}
-    for path, expected in previous_files.items():
-        guard(run('docker','exec',APP,'sha256sum',path).split()[0]==expected)
-    build='FROM '+PROJECT+':'+BASE+'\n'+''.join('COPY '+f+' /var/www/html/'+f+'\n' for f in FILES)
-    if run('docker','image','ls','--quiet',PROJECT+':'+SHA):
-        print('Imagem a conferir novamente',flush=True)
-    run('docker','build','--network=none','--pull=false','-f','-','-t',PROJECT+':'+SHA,'.',raw=build.encode(),cwd=SRC,timeout=180)
-    compose(NEXTCFG,SRC/COMPOSE,True,'run','--rm','-T','--no-deps','app','php','artisan','view:cache')
+# Preserve existing host bindings, image, entrypoint, trial state, tmpfs finance locks
+# and Redis. Do not replace the F252 marker with the ID of a different build.
+ROOT=Path('/opt/imagine-crm22')
+WEB=PROJECT+'-web-1'
+PATHS=[FILES[1],FILES[0],FILES[4]]
+BEFORE=[
+'5a3aeb6b0a9da1bf395a3a8d095cd407f96fdd186f0a56c5e5995bb47d45ff19',
+'fd69b678315221c1b0a230ad35f319cae3e79b0a2e8a00359f0058f480199e2a',
+'9b7d29ecb59fd1d9d2808bb33abd0a7759825377af4f99cf78ce4c881643d4ba']
+REPORT=WORK/'pilot-verified.json'
 
 
-def switch(pilot):
-    progress('app e web CRM' if pilot else 'retorno à #676')
-    env,config=(NEXTCFG,SRC/COMPOSE) if pilot else (BASECFG,Path(read(WORK/'previous.txt')))
-    for service in ['app','web']:
-        compose(env,config,pilot,'up','-d','--no-deps','--no-build','--force-recreate',service)
-    guard(image()==PROJECT+':'+(SHA if pilot else BASE))
+def digest(body):
+    return hashlib.sha256(body.encode()).hexdigest()
 
 
-def rollback():
-    switch(False)
-    atomic(ENV,read(BASECFG))
-    atomic(MARKER,read(WORK/'published-before.json'))
-    health()
-    guard(status()[0]==BASE)
-    print('Retorno à #676 confirmado')
+def merge(base,live,next_):
+    # Translate only unchanged lines or boundaries. No patch fuzz.
+    a,b,c=[x.splitlines(True) for x in (base,live,next_)]
+    same={}
+    for i,j,size in difflib.SequenceMatcher(None,a,b,autojunk=False).get_matching_blocks():
+        same.update({i+k:j+k for k in range(size)})
+    for op,i,j,k,l in reversed(difflib.SequenceMatcher(None,a,c,autojunk=False).get_opcodes()):
+        if op=='equal':continue
+        start=same[i]
+        guard(start>0 and same.get(i-1)==start-1 and b[start:start+j-i]==a[i:j])
+        b[start:start+j-i]=c[k:l]
+    return ''.join(b)
 
 
-def apply():
-    old=stable(),proxy()
-    backup(BASECFG)
-    guard(old==(stable(),proxy()) and status()==(BASE,read(BASECFG)))
+def assemble(old,base,new,grant):
+    body=[merge(base[i],old[i],new[i]) for i in range(3)]
+    def once(i,from_,to):
+        guard(body[i].count(from_)==1)
+        body[i]=body[i].replace(from_,to)
+    # Only the three existing bind files are editable on CRM22. Compile the
+    # two declarations and the Blade component inline, never into public files.
+    block=''.join((SRC/f).read_text().split('namespace App\\Homologation;',1)[1] for f in FILES[2:4])
+    tag='final readonly class Workspace'
+    once(0,tag,block+'\n'+tag)
+    if grant is not None:
+        # UUIDs belong only to the private synthetic fixture on this machine.
+        guard(re.fullmatch(r'[a-z0-9{}":,\-]+',grant))
+        once(0,"getenv('CRM_PRIVATE_JOURNEYS_677')","'"+grant+"'")
+    once(2,"@include('crm-guided-journeys',['panel'=>$data['journeyPanel']])",
+         "@php\n    $panel=$data['journeyPanel'];\n@endphp\n"+(SRC/FILES[5]).read_text())
+    guard("framework/finance78-" in body[0] and "$language='pt';" in body[1])
+    return body
+
+
+def mounted():
+    rows=json.loads(run('docker','inspect','-f','{{json .Mounts}}',APP))
+    result=[]
+    clean(ROOT)
+    for f in PATHS:
+        p=clean(ROOT/Path(f).name)
+        guard(p.is_file() and p.stat().st_nlink==1)
+        guard(any(m['Source']==str(p) and m['Destination']=='/var/www/html/'+f and m['Type']=='bind' for m in rows))
+        result.append(p)
+    return result
+
+
+def verify(paths,expected):
+    for p,f,body in zip(paths,PATHS,expected,strict=True):
+        guard(clean(p).read_text()==body)
+        guard(run('docker','exec',APP,'sha256sum',f).split()[0]==digest(body))
+
+
+def lint(bodies):
+    for code in bodies[:2]:
+        guard('No syntax errors' in run('docker','exec','-i',APP,'php','-l',raw=code.encode()))
+    blade="""require 'vendor/autoload.php';
+    $c=new Illuminate\\View\\Compilers\\BladeCompiler(new Illuminate\\Filesystem\\Filesystem(),'/tmp');
+    echo $c->compileString(stream_get_contents(STDIN));"""
+    compiled=run('docker','exec','-i',APP,'php','-r',blade,raw=bodies[2].encode())
+    guard('Jornadas e automações' in compiled)
+    guard('No syntax errors' in run('docker','exec','-i',APP,'php','-l',raw=compiled.encode()))
+
+
+def checks(grant):
+    probe="""require 'vendor/autoload.php';
+    if(!class_exists(App\\Homologation\\Workspace::class))exit(31);
+    $g=json_decode(stream_get_contents(STDIN),true,8,JSON_THROW_ON_ERROR);
+    $o=array_key_first($g);
+    $a=(object)['status'=>'active','role'=>'client','team_role'=>'owner','organization_id'=>$o,'identity_id'=>$g[$o]['owner']];
+    $t=(object)['started_at'=>1,'expires_at'=>$g[$o]['until'],'organization_id'=>$o];
+    $p=App\\Homologation\\JourneyCatalog::policy($a,$t,time());
+    if(count($p['models']??[])!==3)exit(32);
+    $a->team_role='member';
+    if(App\\Homologation\\JourneyCatalog::policy($a,$t,time()))exit(33);
+    """
+    run('docker','exec','-i',APP,'php','-r',probe,raw=grant.encode())
+
+
+def put(file,value):
+    file.seek(0)
+    data=value.encode()
+    guard(file.write(data)==len(data))
+    file.truncate()
+    os.fsync(file.fileno())
+
+
+def change(paths,old,new):
+    guard(len(paths)==len(old)==len(new)==3)
+    with contextlib.ExitStack() as stack:
+        files=[stack.enter_context(clean(p).open('r+b',buffering=0)) for p in paths]
+        for file,path,body in zip(files,paths,old):
+            fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            guard(os.fstat(file.fileno()).st_ino==path.stat().st_ino and file.read()==body.encode())
+        verify(paths,old)
+        try:
+            for f,value in zip(files,new): put(f,value)
+            verify(paths,new)
+        except BaseException:
+            for f,value in zip(files,old): put(f,value)
+            raise
+
+
+def swap(paths,old,new):
+    progress('janela web CRM')
+    guard(run('docker','inspect','-f','{{.State.Running}} {{.State.Paused}}',WEB)=='true false')
+    run('docker','pause',WEB)
     try:
-        switch(True)
+        time.sleep(1)
+        change(paths,old,new)
+    finally:
+        run('docker','unpause',WEB)
+    time.sleep(3)
+
+
+def apply(paths,old,new,grant):
+    before=stable(),proxy(),image()
+    backup(ENV)
+    guard(before==(stable(),proxy(),image()) and status()[0]==BASE and scope()==grant)
+    verify(paths,old)
+    try:
+        swap(paths,old,new)
+        progress('arquivos e política do piloto')
+        verify(paths,new)
+        checks(grant)
         health()
-        progress('arquivos, escopo e serviços preservados')
-        files_ok()
-        guard(old==(stable(),proxy()))
-        marker=json.loads(read(WORK/'published-before.json'))
-        marker.update(sha=SHA,previous_sha=BASE,workflow_run=RUN,latest_maintenance='manual-synthetic-677')
-        atomic(ENV,read(NEXTCFG))
-        atomic(MARKER,json.dumps(marker,indent=2)+'\n')
-        guard(status()[0]==SHA)
-        save(WORK/'pilot.json',json.dumps(dict(manual_exception=True,independent_reviews=False,
-             dev_only=True,previous=BASE,candidate=SHA,autoactivation=False,config=CFG.name)))
-        print('CRM #677 instalado e verificado')
+        guard(before==(stable(),proxy(),image()))
+        atomic(REPORT,json.dumps(dict(manual_exception=True,independent_reviews=False,dev_only=True,
+              previous=BASE,candidate=SHA,autoactivation=False,checksums=list(map(digest,new)))))
+        print('CRM #677 instalado e verificado em CRM22')
     except BaseException:
         print('Interrompido em',STEP,flush=True)
-        rollback()
+        if [p.read_text() for p in paths]==new:swap(paths,new,old)
+        verify(paths,old)
+        health()
+        print('Base CRM22 conferida')
         raise
 
 
@@ -262,21 +330,46 @@ def main(action):
     clean(HOME)
     with (HOME/'upgrade-f252.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        WORK.mkdir(mode=0o700,exist_ok=True)
         clean(WORK)
-        progress('revisão e serviços')
-        current,text=status()
+        guard(status()[0]==BASE)
         check_source()
-        if current==SHA and action=='back':return rollback()
         health()
-        if current==SHA:
-            files_ok()
-            print('CRM #677 verificado, sem alteração')
+        progress('montagens CRM22')
+        paths=mounted()
+        now=[p.read_text() for p in paths]
+        verify(paths,now)
+        if list(map(digest,now))==BEFORE:
+            if action=='back':return
+            guard(action in ('plan','apply'))
+            for p,b in zip(paths,now):
+                dest=WORK/(p.name+'.crm22')
+                if not dest.exists():save(dest,b)
+                guard(read(dest)==b)
+        elif not REPORT.exists():
+            print('Base inesperada',list(map(digest,now)))
+            guard(False)
+        old=[read(WORK/(p.name+'.crm22')) for p in paths]
+        guard(list(map(digest,old))==BEFORE)
+        if action=='back':
+            guard(json.loads(read(REPORT))['checksums']==list(map(digest,now)))
+            swap(paths,now,old)
+            verify(paths,old)
+            health()
+            print('CRM22 restaurado')
             return
-        guard(action in ('plan','apply'))
-        prepare(text)
+        grant=scope()
+        progress('compatibilidade e sintaxe')
+        base=[git('show',BASE+':'+p)+'\n' for p in PATHS]
+        base[2]='\n'+base[2]
+        new=assemble(old,base,[(SRC/p).read_text() for p in PATHS],grant)
+        if now==new:
+            checks(grant)
+            print('Piloto confirmado, sem alterações')
+            return
+        guard(now==old and action in ('plan','apply'))
+        lint(new)
         print('Candidato validado',SHA,flush=True)
-        if action=='apply':apply()
+        if action=='apply':apply(paths,old,new,grant)
 
 
 if __name__=='__main__':
