@@ -228,6 +228,9 @@
 @csrf<button>Convidar usuário fictício →</button></form><p class="quiet mt">Convites pendentes também reservam uma vaga. O ingresso exige OTP, MFA e convite válido de uso único.</p>
 @endif<p class="quiet mt">Cada usuário tem login independente. Nenhum perfil de cliente recebe acesso à administração global.</p></div>
 @elseif(in_array($section,['automation','settings']))
+@if($section==='automation' && !empty($data['journeyPanel']))
+@include('crm-guided-journeys',['panel'=>$data['journeyPanel']])
+@endif
 <div class="panel"><h2>{{ $section==='automation'?'Próximas ações, no tempo certo.':$t('Preferências') }}</h2><form method="post" action="/preferencias">
 @csrf<div class="field"><label>{{ $t('Idioma') }}</label><select name="language">
 @foreach(['pt'=>'Português','en'=>'English','es'=>'Español'] as $lang=>$name)<option value="{{ $lang }}" {{ ($data['preferences']->language??'pt')===$lang?'selected':'' }}>{{ $name }}</option>
