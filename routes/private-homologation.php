@@ -23,6 +23,7 @@ Route::post('/leads',[Controller::class,'leads']);
 Route::post('/leads/{id}',[Controller::class,'lead']);
 Route::post('/tarefas',[Controller::class,'tasks']);
 Route::post('/tarefas/{id}',[Controller::class,'task']);
+Route::post('/jornadas',[Controller::class,'journeys']);
 Route::post('/preferencias',[Controller::class,'preferences']);
 Route::post('/pedidos',[Controller::class,'order']);
 Route::post('/pedidos/{id}/simular',[Controller::class,'payment']);

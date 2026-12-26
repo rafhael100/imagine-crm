@@ -1,0 +1,48 @@
+Ensaio local isolado em 26/12/2026 · dados fictícios · sem instalação
+
+CRM privado · PHP 8.4.27, Laravel 13.40.0, PostgreSQL 17.12
+OK 6 modelos, 4 planos, versão, campos permitidos, isolamento, identidade, expiração e bloqueio de efeitos externos
+OK POST /jornadas, proteção CSRF, simulação e confirmação explícita com sessão de teste
+OK PostgreSQL RLS, duas empresas, sem efeito na simulação, prévia expirada, novo lead → prazo → aviso único, contato, estágio e CSV
+OK pausa, restauração, regras legadas, vagas, tarefas por estágio, versão obsoleta, cota sem bloquear leads, renderização Blade
+OK revalidação de concessão, papel e vínculo revogado
+OK 1440 painel, simulação, aviso, teclado, formulários e layout
+OK 1024 painel, simulação, aviso, teclado, formulários e layout
+OK 768 painel, simulação, aviso, teclado, formulários e layout
+OK 390 painel, simulação, aviso, teclado, formulários e layout
+OK 320 painel, simulação, aviso, teclado, formulários e layout
+
+Comercial #842 · 67c28565
+OK 1440 fluxos completos
+OK 1280 largura e estrutura
+OK 1024 largura e estrutura
+OK 901 largura e estrutura
+OK 768 fluxos completos
+OK 390 fluxos completos
+OK 375 largura e estrutura
+OK 320 largura e estrutura
+Base anterior restaurada e verificada
+OK CRM, alias, catálogo, Portal, páginas vizinhas, isolamento Dev e reversão
+
+SHA-256 das 21 capturas deste ensaio
+71b0eb2e4928e30d01aaa9007c4ba2ce38d6d134a53274b3e81cef2f7b8d2e31  1440-inicio.png
+e1075a4a55c6f5d9a9ff743c9be60384bf2ae53cdc4fda2dc68a711e2ecc3b52  1440-auto4-demo.png
+4eaa7468a91f48f57478717299c07779edfd1bc2900418dd975134705287ea4a  1440-planos.png
+6dc3f70dfe6582382ddd6d2a8c23850113ecc16d467291e79e0caa5dbd9fd4e8  1440-simulador.png
+e5b2a13a2e695a1421fcc5f1e1b4d6e337589bcaa945f4f6e8e9e8964fbc83d4  1440-crm-preview.png
+a2aa65ad0281fad99abf7656f7b49bfbdf458ef8df6c54c454d8c86101b0bec2  1440-crm-result.png
+be7518ad724c6ca4e6d8b997e48429ccf31ee1d49f0296d38d4155d4d47c3148  1440-crm-history.png
+91166bf2dc6a7a8211e6517a51a213708f6f7f19f7ff0db0d637fe316305ad2a  768-inicio.png
+f9b29429753cb8430e31cec0fdaca73d92c7d330efb7fb8e6e60f373bc1a1093  768-auto4-demo.png
+6dafcd27d9a87334a72c03fa1fc7705c9132c31b417c80ad1b13cd74ca8a05e7  768-planos.png
+95aa1227e2c43e134eff4b2feea11869864bde6e9b21eae68552e5c4e782dc33  768-simulador.png
+89aeca3ee25ddad782dc3b8e2530a30087a317f5573a1cb5714138ca10b8245b  768-crm-preview.png
+4afd3d86b1229f0112dd274a1faa91519b71373c0acc03a29f2a1770682af01f  768-crm-result.png
+802cde387bff0bcd701541cbc7a9531fa74bcf7e3c9d470d36854cf5ee0d894d  768-crm-history.png
+5dcd26356a3e0a4fb2174dd03a490430563cc50492a05429212b9d54b900bd03  390-inicio.png
+74d5c6db2dc877c46db3f4703fe9afa23f34481d43d9c6993b2481ac4266f64f  390-auto4-demo.png
+52ccb6f33d27e2e244487f83db3d6da37dacfecb9c146c79ac6eea5e2c87c966  390-planos.png
+7b0a9685c01868912888d53afed40067740b819acdf08946e4eb15ef1b96f41b  390-simulador.png
+12d5f3aafd8f45f2b6ddfcdf124bedafc0ad2dbd57c2747257a0d5581db13141  390-crm-preview.png
+c0517ae7d3695dab674e5ed47af3a4653ae30bc6c720f59278fe0e323cbe8b5f  390-crm-result.png
+f5718aa8e9b8ac2c5819ddddc9cffb7f279728b06c19344f9d6c12cf3b31d81b  390-crm-history.png

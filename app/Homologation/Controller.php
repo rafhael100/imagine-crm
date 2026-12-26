@@ -94,7 +94,51 @@ final class Controller
         $codes=$this->enrollment()->recover($r->string('login')->toString(),$r->string('code')->toString(),$r->string('password')->toString());
         return $this->page($r,'recovered',['recovery_codes'=>$codes]);
     }
-    public function dashboard(Request $r) { return $this->page($r,'workspace',app(Workspace::class)->overview()); }
+    public function dashboard(Request $r)
+    {
+        $data = app(Workspace::class)->overview();
+        $draft = $r->session()->get('crm.private.journey');
+        $panel = $data['journeyPanel'];
+        if ($panel && $draft && $draft['binding']===$panel['policy']['binding']
+            && $draft['revision']===$panel['state']['revision'] && $draft['expires']>time()) {
+            $data['journeyPanel']['draft'] = $draft;
+        }
+        return $this->page($r,'workspace',$data);
+    }
+
+    public function journeys(Request $r)
+    {
+        $r->validate(['operation'=>'required|in:simulate,restore,confirm,pause,review,contact',
+            'model'=>'required_if:operation,simulate,restore,pause|string|max:20',
+            'revision'=>'required_if:operation,pause,contact,review|integer|min:1',
+            'delay'=>'required_if:operation,simulate|integer|min:1|max:1440',
+            'lead'=>'required_if:operation,contact|uuid','nonce'=>'required_if:operation,confirm|string|size:32',
+            'consent'=>'required_if:operation,confirm|in:yes']);
+        $service = app(Workspace::class);
+        $key = $r->string('model')->toString();
+        $op = $r->input('operation');
+        $store = 'crm.private.journey';
+        $url = '/painel?section=automation#jornadas';
+        if ($op==='simulate' || $op==='restore') {
+            $draft = $service->simulateJourney($key,$r->integer('delay'),$op==='restore');
+            $r->session()->put($store,$draft);
+            return redirect($url,303);
+        }
+        if ($op==='confirm') {
+            $draft = $r->session()->get($store);
+            abort_unless($draft && hash_equals($draft['nonce'],$r->input('nonce')),409);
+            $r->session()->forget($store);
+            $service->confirmJourney($draft);
+            $notice = 'Configuração confirmada para novos eventos fictícios.';
+        } elseif ($op==='pause') {
+            $service->pauseJourney($key,$r->integer('revision'));
+            $notice = 'Jornada pausada. O histórico foi preservado.';
+        } else {
+            $count = $service->checkJourney($r->integer('revision'),$op==='contact'?$r->input('lead'):null);
+            $notice = $op==='contact' ? 'Contato fictício registrado.' : "Novos avisos internos · $count";
+        }
+        return redirect($url,303)->with('notice',$notice);
+    }
     public function leads(Request $r)
     {
         $r->validate(['title'=>'required|string|max:64','value_cents'=>'required|integer|min:0|max:100000000','funnel'=>'nullable|uuid']);
