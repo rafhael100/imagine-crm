@@ -101,6 +101,16 @@ final class Controller
         if ($r->session()->pull('crm.private.first_view',false)) {
             $r->session()->put('crm.private.lang',$model['preferences']->language??'pt');
         }
+        $draft = $r->session()->get('crm.private.journey');
+        $panel = $model['journeyPanel'];
+        if ($panel && $draft && $draft['binding']===$panel['policy']['binding']
+            && $draft['revision']===$panel['state']['revision'] && $draft['expires']>time()) {
+            $model['journeyPanel']['draft'] = $draft;
+        }
+        // Some signed-in Portal entries redirect to /painel without the section query.
+        if ($r->session()->pull('crm.private.journey_return',false) && $panel && !$r->has('section')) {
+            $r->query->set('section','automation');
+        }
         return $this->page($r,'workspace',$model);
     }
     public function leads(Request $r)
@@ -142,8 +152,54 @@ final class Controller
         app(Workspace::class)->resolveTask($id,$r->integer('version'));
         return redirect('/painel?section=tasks',303)->with('notice','Tarefa concluída.');
     }
+    private function journeys(Request $r)
+    {
+        $r->validate(['operation'=>'required|in:simulate,restore,confirm,pause,review,contact',
+            'model'=>'required_if:operation,simulate,restore,pause|string|max:20',
+            'revision'=>'required_if:operation,pause,contact,review|integer|min:1',
+            'delay'=>'required_if:operation,simulate|integer|min:1|max:1440',
+            'lead'=>'required_if:operation,contact|uuid','nonce'=>'required_if:operation,confirm|string|size:32',
+            'consent'=>'required_if:operation,confirm|in:yes']);
+        $service = app(Workspace::class);
+        $key = $r->string('model')->toString();
+        $op = $r->input('operation');
+        $store = 'crm.private.journey';
+        $url = '/painel?section=automation#jornadas';
+        if ($op==='simulate' || $op==='restore') {
+            $draft = $service->simulateJourney($key,$r->integer('delay'),$op==='restore');
+            $r->session()->put($store,$draft);
+            return redirect($url,303);
+        }
+        if ($op==='confirm') {
+            $draft = $r->session()->get($store);
+            abort_unless($draft && hash_equals($draft['nonce'],$r->input('nonce')),409);
+            $r->session()->forget($store);
+            $service->confirmJourney($draft);
+            $notice = 'Configuração confirmada para novos eventos fictícios.';
+        } elseif ($op==='pause') {
+            $service->pauseJourney($key,$r->integer('revision'));
+            $notice = 'Jornada pausada. O histórico foi preservado.';
+        } else {
+            $count = $service->checkJourney($r->integer('revision'),$op==='contact'?$r->input('lead'):null);
+            $notice = $op==='contact' ? 'Contato fictício registrado.' : "Novos avisos internos · $count";
+        }
+        return redirect($url,303)->with('notice',$notice);
+    }
     public function preferences(Request $r)
     {
+        if ($r->input('part')==='journeys') {
+            abort_if($r->hasAny(['language','rules']) || count($r->query->all()),422);
+            $r->session()->flash('crm.private.journey_return',true);
+            try {
+                return $this->journeys($r);
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $error) {
+                if ($error->getStatusCode()!==409) throw $error;
+                $r->session()->forget('crm.private.journey');
+                return redirect('/painel?section=automation#jornadas',303)->with('notice',
+                    'A configuração mudou ou já foi aplicada. Confira as vagas e os prazos antes de simular novamente.');
+            }
+        }
+        abort_if($r->hasAny(['operation','model','nonce','revision','consent']),422);
         $r->validate(['part'=>'sometimes|in:automation,settings']);
         $part=$r->input('part');
         if ($part) {

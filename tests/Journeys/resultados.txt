@@ -1,0 +1,28 @@
+26/12/2026 · ensaio local do candidato sobre #676 · sem acesso ao Dev
+No syntax errors detected in app/Homologation/Controller.php
+No syntax errors detected in app/Homologation/Workspace.php
+No syntax errors detected in app/Homologation/GuidedJourneys.php
+No syntax errors detected in app/Homologation/JourneyCatalog.php
+OK 6 modelos, 4 planos, versão, campos permitidos, isolamento, identidade, expiração e bloqueio de efeitos externos
+OK painel #676 preservado quando não há concessão
+OK retorno do Portal sem query, confirmação repetida sem efeito
+OK POST /preferencias · journeys, proteção CSRF, simulação e confirmação explícita com sessão de teste
+OK PostgreSQL RLS, duas empresas, sem efeito na simulação, prévia expirada, novo lead → prazo → aviso único, contato, estágio e CSV
+OK pausa, restauração, regras legadas, vagas, tarefas por estágio, versão obsoleta, cota sem bloquear leads, renderização Blade
+OK conta vencida em leitura
+OK revalidação de concessão, papel e vínculo revogado
+OK 1440 painel, simulação, aviso, teclado, formulários e layout
+OK 1024 painel, simulação, aviso, teclado, formulários e layout
+OK 768 painel, simulação, aviso, teclado, formulários e layout
+OK 390 painel, simulação, aviso, teclado, formulários e layout
+OK 320 painel, simulação, aviso, teclado, formulários e layout
+
+eb0da58b7d8ccc3b24f0ced62f3298e78925d98bd57f213027fd6336a459b23c  1440-crm-history.png
+bcebb26de6f39f4b7d978f63442b2ddd66cc663a5c3e1bdd805c535be31c2a57  1440-crm-preview.png
+c526b40fbbfcaebff5dc4853de582270bba809c5def1eed0421667943c1b26f6  1440-crm-result.png
+9130794e6db04ca68218535b7f8e8ae21a5a4a1f2c0f485c8628b3986f8d0979  390-crm-history.png
+4f2731a33e8ccfffd8a3e0eb7f4e510d6e6933a782fa77799086a75539ea52cd  390-crm-preview.png
+e0ec27bf0ca45c1aec2aba7f4d1a29eb283c2a387448c9941f64ec1138e9580a  390-crm-result.png
+84e758d45e5232dfd3e5f329604e6b8aeeeaf7b1660901b2e52e8fe67b911c2b  768-crm-history.png
+a1485df584a82cca5b188a9c74ebfce974b1729759697a4f3c65f2182f183bf0  768-crm-preview.png
+8f8cbbece43fb597b1897cdc9b4ee26ae10dfd9bf9b522a5e2c6b4df5377f658  768-crm-result.png

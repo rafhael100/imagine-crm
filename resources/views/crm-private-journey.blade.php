@@ -77,6 +77,7 @@
     $stages=['new'=>$t('Novo'),'qualified'=>$t('Qualificado'),'proposal'=>$t('Proposta'),'won'=>$t('Ganho'),'lost'=>$t('Perdido')];
     $sections=['overview'=>$t('Visão geral'),'leads'=>$t('Leads'),'funnels'=>$t('Funis'),'kanban'=>$t('Kanban'),'tasks'=>$t('Tarefas'),
         'reports'=>$t('Relatórios'),'team'=>$t('Equipe'),'automation'=>$t('Automações'),'settings'=>$t('Preferências'),'billing'=>$t('Plano e pedidos')];
+    if (!empty($data['journeyPanel']) && $language==='pt') $sections['automation']='Jornadas e automações';
     $section=request('section','overview'); if(!is_string($section)||!array_key_exists($section,$sections)) $section='overview';
     $seed=strtoupper(substr(bin2hex(random_bytes(4)),0,6));
     $inside=in_array($screen,['workspace','admin'],true);
@@ -278,7 +279,7 @@ td a,td button{font-size:12px}td button{padding:7px 10px;min-height:34px}td form
         $manage=$owner&&!$expired;
         $days=max(0,(int)ceil(($data['trial']->expires_at-$now)/86400));
         $openTasks=collect($data['tasks'])->where('state','todo');
-        $badges=['tasks'=>$openTasks->count(),'automation'=>count($data['rules'])];
+        $badges=['tasks'=>$openTasks->count(),'automation'=>count($data['rules'])+count($data['journeyPanel']['active']??[])];
     }
 @endphp
 <a href="#main" class="skip">{{ $say('Ir para o conteúdo','Skip to content','Ir al contenido') }}</a>
@@ -677,7 +678,11 @@ td a,td button{font-size:12px}td button{padding:7px 10px;min-height:34px}td form
 <b>{{ match($inv->state){'accepted'=>$say('Aceito','Accepted','Aceptada'),'cancelled'=>$states['cancelled'],default=>($inv->expires_at>$now?$states['pending']:$say('Expirado','Expired','Vencida'))} }}</b></div>@endforeach
 </section>@endif
 @elseif($section==='automation')
-<div class="between"><p>{{ $say('Escolha quando o CRM deve criar uma tarefa para sua equipe.','Choose when the CRM should create a task for your team.','Elige cuándo el CRM debe crear una tarea para tu equipo.') }}</p><b class="pill green">{{ count($data['rules']) }} / 2 {{ $say('ativas','active','activas') }}</b></div>
+@if($data['journeyPanel']??null)
+    @include('crm-guided-journeys',['panel'=>$data['journeyPanel']])
+    <h2>Regras rápidas de acompanhamento</h2>
+@endif
+<div class="between"><p>{{ $say('Escolha quando o CRM deve criar uma tarefa para sua equipe.','Choose when the CRM should create a task for your team.','Elige cuándo el CRM debe crear una tarea para tu equipo.') }}</p><b class="pill green">{{ count($data['rules'])+count($data['journeyPanel']['active']??[]) }} / 2 {{ $say('ativas','active','activas') }}</b></div>
 <form method="post" action="/preferencias" class="stack">
 @csrf<input type="hidden" name="part" value="automation">
 <div class="duo">
@@ -685,12 +690,16 @@ td a,td button{font-size:12px}td button{padding:7px 10px;min-height:34px}td form
 @php
     $rule='followup_'.$code;
     $on=in_array($rule,$data['rules'],true);
+    $guided=isset($data['journeyPanel']['active'][$code==='qualified'?'return':'proposal']);
+    $full=!$on && isset($data['journeyPanel']) && $data['journeyPanel']['slots']>=$data['journeyPanel']['policy']['slots'];
 @endphp
 <section class="card rule {{ $on?'on':'' }}">
 <div class="between"><h2>{{ $name }}</h2><span class="pill {{ $on?'green':'' }}">{{ $on?$say('Ativa','Active','Activa'):$say('Inativa','Off','Inactiva') }}</span></div>
 <div class="route"><div><small>01 · {{ $say('Quando','When','Cuando') }}</small><strong>{{ $say('O lead avança para','The lead moves to','El lead pasa a') }} {{ $stages[$code] }}</strong></div>
 <div><small>02 · {{ $say('Ação','Action','Acción') }}</small><strong>{{ $say('Criar tarefa para o dia seguinte','Create a task for the next day','Crear una tarea para el día siguiente') }}</strong></div></div>
-@if($manage)<label class="toggle"><input name="rules[]" value="{{ $rule }}" type="checkbox" @checked($on)>{{ $say('Ativar esta regra','Enable this rule','Activar esta regla') }}</label>@endif
+@if($guided)<p>Esta etapa já está coberta por uma Jornada Inteligente.</p>
+@elseif($full)<p>Pause uma jornada ou desative uma regra e salve para liberar uma vaga.</p>
+@elseif($manage)<label class="toggle"><input name="rules[]"  value="{{ $rule }}" type="checkbox" @checked($on)>{{ $say('Ativar esta regra','Enable this rule','Activar esta regla') }}</label>@endif
 </section>
 @endforeach
 </div>

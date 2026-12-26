@@ -9,6 +9,7 @@ credentials, rollback check and an authorized operator.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -47,19 +48,49 @@ SCOPE = {
 }
 
 
+# #677 is an indivisible candidate for manual review only. A different source,
+# missing file or unknown path remains blocked. No deployment rights are issued.
+JOURNEYS_677 = {
+    "app/Homologation/Controller.php": "4171d45d569fbffb6bd8864151d521c85ccd9ab0288afa8dd57bdf216ccc2ea4",
+    "app/Homologation/Workspace.php": "d2071afcb8510219113280968ac4e0eb7e2c6c53b16e0cbd48e271d977a950f6",
+    "app/Homologation/GuidedJourneys.php": "a638781d742fef7ea46472e1565e2e1ea23ec3e50c732aab87d383a6687b3205",
+    "app/Homologation/JourneyCatalog.php": "42b9e4af7b79f78338763a62115b9adf4da9f53d03051ad7dedd31ba72e80aae",
+    "resources/views/crm-private-journey.blade.php": "f956654e5e3fc51bd052c63c5133ed07e64a90ab4c6aea2dde7fdf0d9c9fb66a",
+    "resources/views/crm-guided-journeys.blade.php": "be2aba45a6c67094bac3f7dd0f5c6d2854c2de995b823eb560387ce0baef9042",
+    "tests/Journeys/README.md": "4470f70d63ae3a9b486bae81e444c8aeab27cef8a1459bd086297cdbdf39ada1",
+    "tests/Journeys/catalog.php": "1cc5dd4020572ba8f5bb491c5d02b384d853e6848037eb32ef81cb5797d5bb3b",
+    "tests/Journeys/flow.php": "256bfe8e33de56e6d276bf65b009541536547fd81a4cd82344ae1b78c9b66eb1",
+    "tests/Journeys/isolated.sh": "e1194f2e5d5c38401a8e04f982e76ae49492d05baf0333bafcf2b09d13928843",
+    "tests/Journeys/layout.py": "de606bdb492d8eec1c3dfef575300b39ee5b66cef3cdcf7eb0a23a1d97677943",
+    "tests/Journeys/resultados.txt": "7f2c84ef16e6e98d0e6d1c0ec55944a84de461184f8c6749791de7108e9e9230",
+}
+
+
 def classify(changes: list[tuple[str, str]]) -> dict:
     """Pure, fail-closed policy; no JSON response is a deployment approval."""
     blocked = []
     inspected = []
     seen = set()
+    scope = dict(SCOPE)
+    if any(p in JOURNEYS_677 and p not in SCOPE for _, p in changes):
+        paths = {p for _, p in changes}
+        for name, expected in JOURNEYS_677.items():
+            source = ROOT / name
+            if (name not in paths or source.is_symlink() or not source.is_file()
+                    or hashlib.sha256(source.read_bytes()).hexdigest() != expected):
+                blocked.append("incomplete_or_changed_journeys_677")
+                break
+        else:
+            for name in JOURNEYS_677:
+                scope[name] = "ci_evidence" if name.startswith("tests/") else "private_runtime_review"
     for status, path in changes:
         if (status not in ("A", "M") or not isinstance(path, str)
-                or path not in SCOPE or path in seen):
+                or path not in scope or path in seen):
             blocked.append(path)
             continue
         seen.add(path)
         inspected.append({
-            "file": path, "git_status": status, "class": SCOPE[path],
+            "file": path, "git_status": status, "class": scope[path],
         })
     runtime = sorted(x["file"] for x in inspected
                      if x["class"] == "private_runtime_review")

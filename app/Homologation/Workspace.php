@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 /** Scoped authorization for synthetic staging tables, not a production ALLOW policy. */
 final readonly class Workspace
 {
+    use GuidedJourneys;
+
     public const STAGES = ['new','qualified','proposal','won','lost'];
     private const NEXT = ['new'=>['qualified','lost'], 'qualified'=>['proposal','lost'],
         'proposal'=>['won','lost'], 'won'=>[], 'lost'=>[]];
@@ -58,15 +60,17 @@ final readonly class Workspace
             $org = $account->organization_id;
             $leads = $this->table('leads',$org)->orderBy('created_at')->orderBy('id')->get()->all();
             $tasks = $this->table('tasks',$org)->orderBy('due_on')->get()->all();
-            $events = $this->table('events',$org)->orderByDesc('occurred_at')->limit(50)->get()->all();
+            $events = $this->table('events',$org)->where('action','not like','journey.%')->orderByDesc('occurred_at')->limit(50)->get()->all();
             $orders = $this->table('orders',$org)->orderByDesc('created_at')->get()->all();
             $preferences = $this->table('preferences',$org)->first();
             $funnels=$this->table('funnels',$org)->orderBy('created_at')->get()->all();
             $invitations=$this->table('invitations',$org)->orderByDesc('created_at')->limit(20)->get(['id','state','expires_at'])->all();
-            $rules = json_decode($preferences->automation_rules ?? '[]',true) ?: [];
+            [$state,$rules] = $this->journeyState($org);
+            $journeyPanel = $this->journeyPanel($account,$trial,$state,$rules);
+            if ($preferences) unset($preferences->automation_rules);
             $team = $this->iam->table('public.crm_private_accounts')->where('organization_id',$org)
                 ->get(['identity_id','status','role','team_role'])->all();
-            return compact('account','trial','leads','tasks','events','orders','preferences','rules','team','funnels','invitations');
+            return compact('account','trial','leads','tasks','events','orders','preferences','rules','team','funnels','invitations','journeyPanel');
         });
     }
 
@@ -112,6 +116,7 @@ final readonly class Workspace
                 $this->db->table('public.crm_private_leads')->insert(['id'=>$id,'organization_id'=>$account->organization_id,
                     'title'=>$title,'value_cents'=>$value,'stage'=>$stage,'funnel_id'=>$funnel,'created_at'=>time()]);
                 $this->event($account,$principal,$id,$historicalImport?'lead.imported':'lead.created');
+                if (!$historicalImport) $this->recordJourneyLead($account,$trial,$principal,$id);
             }
         },true);
     }
@@ -133,12 +138,11 @@ final readonly class Workspace
             $query->update($values);
             $this->event($account,$principal,$id,isset($values['stage'])?'lead.moved':'lead.updated');
             if (isset($values['stage']) && in_array($values['stage'],['qualified','proposal'],true)) {
-                $rules=json_decode($this->table('preferences',$account->organization_id)->value('automation_rules')??'[]',true);
-                $rule='followup_'.$values['stage'];
-                if (is_array($rules) && in_array($rule,$rules,true)) {
+                $delay = $this->taskDelay($account,$trial,$principal,$id,$values['stage']);
+                if ($delay !== null) {
                     $task=(string)Str::uuid();
                     $this->db->table('public.crm_private_tasks')->insert(['id'=>$task,'organization_id'=>$account->organization_id,
-                        'lead_id'=>$id,'title'=>'TASK_TESTE_AUTO_'.strtoupper($values['stage']),'due_on'=>gmdate('Y-m-d',time()+86400)]);
+                        'lead_id'=>$id,'title'=>'TASK_TESTE_AUTO_'.strtoupper($values['stage']),'due_on'=>gmdate('Y-m-d',time()+86400*$delay)]);
                     $this->event($account,$principal,$task,'automation.task_created');
                 }
             }
@@ -179,7 +183,14 @@ final readonly class Workspace
             && count($rules)<=2 && count(array_unique($rules))===count($rules)
             && array_diff($rules,['followup_qualified','followup_proposal'])===[],422);
         $this->run('preferences.update',function ($account,$trial,$principal) use ($language,$rules) {
-            $this->table('preferences',$account->organization_id)->update(['language'=>$language,'automation_rules'=>json_encode(array_values($rules))]);
+            [$state] = $this->journeyState($account->organization_id);
+            $policy = JourneyCatalog::policy($account,$trial,time());
+            if ($policy) {
+                $active = $this->activeJourneys($state,$policy);
+                foreach ($active as $key=>$entry) abort_if(in_array($policy['models'][$key]['scope'],$rules,true),409);
+                abort_if($active && count($active)+count($rules)>$policy['slots'],409);
+            }
+            $this->saveRules($account->organization_id,$state,$rules,$language);
             $this->event($account,$principal,$account->organization_id,'preferences.updated');
         },true);
     }

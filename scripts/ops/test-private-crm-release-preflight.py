@@ -57,6 +57,17 @@ class PrivateReleasePreflightTests(unittest.TestCase):
         ):
             self.assertEqual('BLOCKED',module.classify(changes)['status'])
 
+    def test_677_only_complete_hashes_are_reviewable_not_approved(self):
+        items = [('M', path) for path in module.JOURNEYS_677]
+        report = module.classify(items)
+        self.assertEqual('MANUAL_REVIEW_REQUIRED', report['status'])
+        self.assertFalse(report['deploy_approved'])
+        self.assertEqual('BLOCKED',module.classify(items[:-1])['status'])
+        self.assertEqual('BLOCKED',module.classify(items+[('A','routes/private-homologation.php')])['status'])
+        from unittest.mock import patch
+        with patch.dict(module.JOURNEYS_677, {items[0][1]:'0'*64}):
+            self.assertEqual('BLOCKED',module.classify(items)['status'])
+
     def test_docs_only_and_empty_diff_are_not_a_release(self):
         for changes in (
             [],
